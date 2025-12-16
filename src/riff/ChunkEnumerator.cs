@@ -37,6 +37,8 @@ public ref struct ChunkEnumerator
         }
     }
 
+    public readonly ChunkEnumerator GetEnumerator() => this;
+
     private static bool TryReadChunk(
         ReadOnlySpan<byte> data,
         out FourCC id,
