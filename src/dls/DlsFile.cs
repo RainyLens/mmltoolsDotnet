@@ -69,6 +69,19 @@ public sealed class DlsFile
 
 	public bool TryGet(RiffChunkKey key, out ChunkInfo chunk) => RootIndex.TryGet(key, out chunk);
 
+	public bool TryGetRootList(FourCC listType, out RiffContainer list)
+	{
+		foreach (var rootList in EnumerateRootLists())
+		{
+			if (rootList.TypeId != listType) continue;
+			list = rootList;
+			return true;
+		}
+
+		list = default;
+		return false;
+	}
+
 	/// <summary>
 	/// Enumerates root-level LIST containers. This does not allocate and does not build a tree.
 	/// Use <see cref="RiffContainer.TypeId"/> to branch by listType.

@@ -69,7 +69,7 @@ internal static class Program
 				if (insList.TypeId != "ins ") continue;
 
 				string name = TryGetInfoStringAscii(insList, "INAM") ?? "(no INAM)";
-				string meta = BuildInstrumentMeta(insList);
+				string meta = BuildInstrumentMeta(dls, insList);
 				Console.WriteLine($"{count,4}: {name}{meta}");
 				count++;
 			}
@@ -110,7 +110,7 @@ internal static class Program
 		return value;
 	}
 
-	private static string BuildInstrumentMeta(RiffContainer insContainer)
+	private static string BuildInstrumentMeta(DlsFile dls, RiffContainer insContainer)
 	{
 		string meta;
 		if (DlsInstrument.TryGetHeader(insContainer, out var header))
@@ -122,7 +122,7 @@ internal static class Program
 			meta = " | (no insh)";
 		}
 
-		if (TryGetFirstRegionSummary(insContainer, out string regionSummary))
+		if (TryGetFirstRegionSummary(dls, insContainer, out string regionSummary))
 		{
 			meta += regionSummary;
 		}
@@ -130,7 +130,7 @@ internal static class Program
 		return meta;
 	}
 
-	private static bool TryGetFirstRegionSummary(RiffContainer insContainer, out string summary)
+	private static bool TryGetFirstRegionSummary(DlsFile dls, RiffContainer insContainer, out string summary)
 	{
 		summary = string.Empty;
 
@@ -138,9 +138,11 @@ internal static class Program
 		DlsRegionHeader rgnh = default;
 		DlsWaveLink wlnk = default;
 		DlsWaveSample wsmp = default;
+		uint waveIndex = 0;
 		bool hasRgnh = false;
 		bool hasWlnk = false;
 		bool hasWsmp = false;
+		bool hasWaveIndex = false;
 		int regionCount = 0;
 
 		foreach (var region in DlsInstrument.EnumerateRegions(insContainer))
@@ -152,6 +154,11 @@ internal static class Program
 			hasRgnh = DlsRegion.TryGetHeader(region, out rgnh);
 			hasWlnk = DlsRegion.TryGetWaveLink(region, out wlnk);
 			hasWsmp = DlsRegion.TryGetWaveSample(region, out wsmp);
+			if (hasWlnk)
+			{
+				waveIndex = wlnk.TableIndex;
+				hasWaveIndex = true;
+			}
 		}
 
 		if (!hasFirst) return false;
@@ -167,6 +174,10 @@ internal static class Program
 		{
 			sb.Append($" waveIndex={wlnk.TableIndex}");
 			sb.Append($", channel=0x{wlnk.Channel:X8}");
+		}
+		if (hasWaveIndex && TryGetWaveSummary(dls, waveIndex, out string waveSummary))
+		{
+			sb.Append(waveSummary);
 		}
 		if (hasWsmp)
 		{
@@ -186,6 +197,29 @@ internal static class Program
 			sb.Append($" (+{regionCount - 1} more)");
 		}
 
+		summary = sb.ToString();
+		return true;
+	}
+
+	private static bool TryGetWaveSummary(DlsFile dls, uint waveIndex, out string summary)
+	{
+		summary = string.Empty;
+		if (!DlsWavePool.TryGetWavePool(dls, out var wvpl)) return false;
+		if (!DlsWavePool.TryGetWaveByIndex(wvpl, waveIndex, out var wave)) return false;
+
+		var sb = new StringBuilder();
+		if (DlsWave.TryGetDataLength(wave, out int dataBytes))
+		{
+			sb.Append($", data={dataBytes}");
+		}
+		if (DlsWave.TryGetFormat(wave, out var fmt))
+		{
+			sb.Append($", {fmt.SamplesPerSec}Hz");
+			sb.Append($", ch={fmt.Channels}");
+			sb.Append($", bps={fmt.BitsPerSample}");
+		}
+
+		if (sb.Length == 0) return false;
 		summary = sb.ToString();
 		return true;
 	}
