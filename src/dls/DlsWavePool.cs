@@ -6,6 +6,46 @@ public static class DlsWavePool
 	public static bool TryGetWavePool(DlsFile dls, out RiffContainer wvpl)
 		=> dls.TryGetRootList("wvpl", out wvpl);
 
+	public static bool TryGetWavePcmByIndex(DlsFile dls, uint waveIndex, out DlsPcmWave wave)
+	{
+		wave = default;
+		if (!dls.TryGetRootListChildrenMemory("wvpl", out ReadOnlyMemory<byte> wvplChildren)) return false;
+
+		uint i = 0;
+		foreach (var chunk in new ChunkMemoryEnumerator(wvplChildren, resyncOnError: true))
+		{
+			if (chunk.Id != Consts.LIST) continue;
+			ReadOnlyMemory<byte> payload = chunk.Data;
+			if (payload.Length < 4) continue;
+
+			uint typeValue = BinaryPrimitives.ReadUInt32LittleEndian(payload.Span);
+			if (typeValue != ((FourCC)"wave").Value) continue;
+
+			if (i != waveIndex)
+			{
+				i++;
+				continue;
+			}
+
+			ReadOnlyMemory<byte> waveChildren = payload.Slice(4);
+			ReadOnlyMemory<byte> fmtMem = default;
+			ReadOnlyMemory<byte> dataMem = default;
+
+			foreach (var wchunk in new ChunkMemoryEnumerator(waveChildren, resyncOnError: true))
+			{
+				if (wchunk.Id == "fmt ") fmtMem = wchunk.Data;
+				else if (wchunk.Id == "data") dataMem = wchunk.Data;
+			}
+
+			if (fmtMem.IsEmpty || dataMem.IsEmpty) return false;
+			if (!DlsWaveFormat.TryParse(fmtMem.Span, out var format)) return false;
+			wave = new DlsPcmWave(format, dataMem);
+			return true;
+		}
+
+		return false;
+	}
+
 	public static WaveEnumerator EnumerateWaves(RiffContainer wvpl) => new(wvpl);
 
 	public static bool TryGetWaveByIndex(RiffContainer wvpl, uint waveIndex, out RiffContainer wave)

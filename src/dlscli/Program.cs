@@ -6,7 +6,7 @@ internal static class Program
 {
 	public static int Main(string[] args)
 	{
-		if (args.Length is < 1 or > 2)
+		if (args.Length is < 1 or > 3)
 		{
 			PrintUsage();
 			return 2;
@@ -14,13 +14,35 @@ internal static class Program
 
 		string mode = "instruments";
 		string path = args[0];
+		string? outputDir = null;
 		if (args.Length == 2)
 		{
 			mode = args[0];
 			path = args[1];
 		}
+		else if (args.Length == 3)
+		{
+			mode = args[0];
+			path = args[1];
+			outputDir = args[2];
+		}
 
-		if (mode is not ("instruments" or "dump"))
+		if (mode is not ("instruments" or "dump" or "extract-waves" or "report-waves"))
+		{
+			PrintUsage();
+			return 2;
+		}
+		if (mode == "report-waves" && outputDir is not null)
+		{
+			PrintUsage();
+			return 2;
+		}
+		if (mode == "extract-waves" && outputDir is null)
+		{
+			PrintUsage();
+			return 2;
+		}
+		if (mode != "extract-waves" && outputDir is not null)
 		{
 			PrintUsage();
 			return 2;
@@ -39,6 +61,15 @@ internal static class Program
 			DumpRiffTree(bytes);
 			return 0;
 		}
+		if (mode == "extract-waves")
+		{
+			return ExtractWaves(bytes, outputDir!);
+		}
+		if (mode == "report-waves")
+		{
+			ReportWaves(bytes);
+			return 0;
+		}
 
 		DumpInstrumentList(bytes);
 		return 0;
@@ -50,6 +81,141 @@ internal static class Program
 		Console.Error.WriteLine("  dlscli <path-to-dls-file>");
 		Console.Error.WriteLine("  dlscli instruments <path-to-dls-file>");
 		Console.Error.WriteLine("  dlscli dump <path-to-dls-file>");
+		Console.Error.WriteLine("  dlscli extract-waves <path-to-dls-file> <output-dir>");
+		Console.Error.WriteLine("  dlscli report-waves <path-to-dls-file>");
+	}
+
+	private static int ExtractWaves(ReadOnlyMemory<byte> bytes, string outputDir)
+	{
+		Directory.CreateDirectory(outputDir);
+
+		var dls = DlsFile.Parse(bytes, resyncOnError: true);
+		if (!DlsWavePool.TryGetWavePool(dls, out var wvpl))
+		{
+			Console.Error.WriteLine("DLS has no wave pool (LIST(wvpl)).");
+			return 2;
+		}
+
+		int ok = 0;
+		int fail = 0;
+		int index = 0;
+		foreach (var wave in DlsWavePool.EnumerateWaves(wvpl))
+		{
+			string fileName = $"wave_{index:D4}.wav";
+			string outPath = Path.Combine(outputDir, fileName);
+
+			try
+			{
+				bool written;
+				using (var fs = File.Create(outPath))
+				{
+					written = DlsWaveWriter.TryWriteWaveFile(wave, fs);
+				}
+
+				if (!written)
+				{
+					fail++;
+					File.Delete(outPath);
+				}
+				else
+				{
+					ok++;
+				}
+			}
+			catch
+			{
+				fail++;
+				try { if (File.Exists(outPath)) File.Delete(outPath); } catch { }
+			}
+
+			index++;
+		}
+
+		Console.WriteLine($"Exported WAV files: ok={ok}, failed={fail}, dir={outputDir}");
+		return fail == 0 ? 0 : 1;
+	}
+
+	private static void ReportWaves(ReadOnlyMemory<byte> bytes)
+	{
+		var dls = DlsFile.Parse(bytes, resyncOnError: true);
+		if (!DlsWavePool.TryGetWavePool(dls, out var wvpl))
+		{
+			Console.Error.WriteLine("DLS has no wave pool (LIST(wvpl)).");
+			return;
+		}
+
+		int total = 0;
+		int withFmt = 0;
+		int withData = 0;
+		int pcm = 0;
+		long totalDataBytes = 0;
+		double totalSeconds = 0;
+
+		var byFormatTag = new System.Collections.Generic.Dictionary<ushort, int>();
+		var bySampleRate = new System.Collections.Generic.Dictionary<uint, int>();
+		var byChannels = new System.Collections.Generic.Dictionary<ushort, int>();
+		var byBps = new System.Collections.Generic.Dictionary<ushort, int>();
+
+		foreach (var wave in DlsWavePool.EnumerateWaves(wvpl))
+		{
+			total++;
+
+			bool hasFmt = DlsWave.TryGetFormat(wave, out var fmt);
+			bool hasDataLen = DlsWave.TryGetDataLength(wave, out int dataBytes);
+
+			if (hasFmt)
+			{
+				withFmt++;
+				Increment(byFormatTag, fmt.FormatTag);
+				Increment(bySampleRate, fmt.SamplesPerSec);
+				Increment(byChannels, fmt.Channels);
+				Increment(byBps, fmt.BitsPerSample);
+				if (fmt.FormatTag == 1) pcm++;
+			}
+			if (hasDataLen)
+			{
+				withData++;
+				totalDataBytes += dataBytes;
+			}
+			if (hasFmt && hasDataLen && fmt.AvgBytesPerSec != 0)
+			{
+				totalSeconds += dataBytes / (double)fmt.AvgBytesPerSec;
+			}
+		}
+
+		double totalMiB = totalDataBytes / (1024.0 * 1024.0);
+		Console.WriteLine($"Wave pool summary:");
+		Console.WriteLine($"  waves: total={total}, fmt={withFmt}, data={withData}");
+		Console.WriteLine($"  data: {totalDataBytes} bytes ({totalMiB:F2} MiB)");
+		Console.WriteLine($"  duration (est): {totalSeconds:F2} sec ({totalSeconds / 60.0:F2} min)");
+		Console.WriteLine($"  formatTag: pcm={pcm} ({(total == 0 ? 0 : (pcm * 100.0 / total)):F1}%)");
+
+		PrintTop("sampleRate", bySampleRate);
+		PrintTop("channels", byChannels);
+		PrintTop("bitsPerSample", byBps);
+		PrintTop("formatTag", byFormatTag);
+	}
+
+	private static void Increment<T>(System.Collections.Generic.Dictionary<T, int> dict, T key) where T : notnull
+	{
+		if (dict.TryGetValue(key, out int value)) dict[key] = value + 1;
+		else dict.Add(key, 1);
+	}
+
+	private static void PrintTop<T>(string name, System.Collections.Generic.Dictionary<T, int> dict) where T : notnull
+	{
+		if (dict.Count == 0) return;
+		var arr = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<T, int>>(dict);
+		arr.Sort(static (a, b) => b.Value.CompareTo(a.Value));
+		Console.Write($"  {name}: ");
+		int n = Math.Min(6, arr.Count);
+		for (int i = 0; i < n; i++)
+		{
+			var kv = arr[i];
+			if (i != 0) Console.Write(", ");
+			Console.Write($"{kv.Key}={kv.Value}");
+		}
+		Console.WriteLine();
 	}
 
 	private static void DumpInstrumentList(ReadOnlyMemory<byte> bytes)

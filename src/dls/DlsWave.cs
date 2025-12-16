@@ -2,6 +2,18 @@ using System;
 
 public static class DlsWave
 {
+	public static bool TryGetChunkData(RiffContainer waveContainer, FourCC id, out ReadOnlySpan<byte> data)
+	{
+		data = default;
+		foreach (var chunk in waveContainer.GetResyncEnumerator())
+		{
+			if (chunk.Id != id) continue;
+			data = chunk.Data;
+			return true;
+		}
+		return false;
+	}
+
 	public static bool TryGetFormat(RiffContainer waveContainer, out DlsWaveFormat format)
 	{
 		format = default;

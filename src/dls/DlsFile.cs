@@ -83,6 +83,50 @@ public sealed class DlsFile
 	}
 
 	/// <summary>
+	/// Gets the raw LIST payload memory (starts with 4-byte listType, followed by children chunk sequence).
+	/// This is useful when you want to keep a storable reference (ReadOnlyMemory) without copying.
+	/// </summary>
+	public bool TryGetRootListPayloadMemory(FourCC listType, out ReadOnlyMemory<byte> payload)
+	{
+		ReadOnlySpan<byte> span = _rootChunkSequence.Span;
+		foreach (var entry in RootIndex.Entries)
+		{
+			if (entry.Id != Consts.LIST.Value) continue;
+			if (entry.Offset < 0 || entry.Offset > int.MaxValue) continue;
+
+			int payloadOffset = (int)entry.PayloadOffset;
+			int payloadSize = entry.Size;
+			if (payloadSize < 4) continue;
+			if ((uint)(payloadOffset + payloadSize) > (uint)span.Length) continue;
+
+			ReadOnlyMemory<byte> candidate = _rootChunkSequence.Slice(payloadOffset, payloadSize);
+			uint typeValue = BinaryPrimitives.ReadUInt32LittleEndian(candidate.Span);
+			if (typeValue != listType.Value) continue;
+
+			payload = candidate;
+			return true;
+		}
+
+		payload = default;
+		return false;
+	}
+
+	/// <summary>
+	/// Gets the LIST children as a chunk sequence memory slice (does not include the 4-byte listType).
+	/// </summary>
+	public bool TryGetRootListChildrenMemory(FourCC listType, out ReadOnlyMemory<byte> children)
+	{
+		if (TryGetRootListPayloadMemory(listType, out ReadOnlyMemory<byte> payload) && payload.Length >= 4)
+		{
+			children = payload.Slice(4);
+			return true;
+		}
+
+		children = default;
+		return false;
+	}
+
+	/// <summary>
 	/// Enumerates root-level LIST containers. This does not allocate and does not build a tree.
 	/// Use <see cref="RiffContainer.TypeId"/> to branch by listType.
 	/// </summary>
