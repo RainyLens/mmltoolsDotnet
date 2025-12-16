@@ -68,4 +68,46 @@ public sealed class DlsFile
 	public bool TryGetFirst(FourCC id, out ChunkInfo chunk) => RootIndex.TryGetFirst(id, out chunk);
 
 	public bool TryGet(RiffChunkKey key, out ChunkInfo chunk) => RootIndex.TryGet(key, out chunk);
+
+	/// <summary>
+	/// Enumerates root-level LIST containers. This does not allocate and does not build a tree.
+	/// Use <see cref="RiffContainer.TypeId"/> to branch by listType.
+	/// </summary>
+	public RootListEnumerator EnumerateRootLists() => new(RootIndex.EnumerateById(Consts.LIST));
+
+	public ref struct RootListEnumerator
+	{
+		private RiffChunkIndex.ByIdChunkEnumerator _listChunks;
+		private ChunkInfo _currentChunk;
+		private FourCC _typeId;
+		private ReadOnlySpan<byte> _children;
+
+		internal RootListEnumerator(RiffChunkIndex.ByIdChunkEnumerator listChunks)
+		{
+			_listChunks = listChunks;
+			_currentChunk = default;
+			_typeId = default;
+			_children = default;
+		}
+
+		public readonly RiffContainer Current => new(_currentChunk.Id, _typeId, _children);
+
+		public bool MoveNext()
+		{
+			while (_listChunks.MoveNext())
+			{
+				_currentChunk = _listChunks.Current;
+				ReadOnlySpan<byte> payload = _currentChunk.Data;
+				if (payload.Length < 4) continue;
+
+				uint typeValue = BinaryPrimitives.ReadUInt32LittleEndian(payload);
+				_typeId = new FourCC(typeValue);
+				_children = payload.Slice(4);
+				return true;
+			}
+			return false;
+		}
+
+		public readonly RootListEnumerator GetEnumerator() => this;
+	}
 }
