@@ -17,3 +17,11 @@
 # OS
 Thumbs.db
 Desktop.ini
+
+# Local-only reference/test assets (DO NOT COMMIT)
+# Keep proprietary / sample files at repo root; use a dedicated folder if you ever want to commit fixtures.
+/*.dpf
+/*.dls
+/*.zip
+/*.7z
+/*.rar
