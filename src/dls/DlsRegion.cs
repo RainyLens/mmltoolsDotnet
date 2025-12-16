@@ -23,4 +23,15 @@ public static class DlsRegion
 		}
 		return false;
 	}
+
+	public static bool TryGetWaveSample(RiffContainer regionContainer, out DlsWaveSample wsmp)
+	{
+		wsmp = default;
+		foreach (var chunk in regionContainer.GetResyncEnumerator())
+		{
+			if (chunk.Id != "wsmp") continue;
+			return DlsWaveSample.TryParse(chunk.Data, out wsmp);
+		}
+		return false;
+	}
 }

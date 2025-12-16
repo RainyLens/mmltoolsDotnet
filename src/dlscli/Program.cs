@@ -137,8 +137,10 @@ internal static class Program
 		bool hasFirst = false;
 		DlsRegionHeader rgnh = default;
 		DlsWaveLink wlnk = default;
+		DlsWaveSample wsmp = default;
 		bool hasRgnh = false;
 		bool hasWlnk = false;
+		bool hasWsmp = false;
 		int regionCount = 0;
 
 		foreach (var region in DlsInstrument.EnumerateRegions(insContainer))
@@ -149,6 +151,7 @@ internal static class Program
 			hasFirst = true;
 			hasRgnh = DlsRegion.TryGetHeader(region, out rgnh);
 			hasWlnk = DlsRegion.TryGetWaveLink(region, out wlnk);
+			hasWsmp = DlsRegion.TryGetWaveSample(region, out wsmp);
 		}
 
 		if (!hasFirst) return false;
@@ -164,6 +167,19 @@ internal static class Program
 		{
 			sb.Append($" waveIndex={wlnk.TableIndex}");
 			sb.Append($", channel=0x{wlnk.Channel:X8}");
+		}
+		if (hasWsmp)
+		{
+			sb.Append($" unity={wsmp.UnityNote}");
+			if (wsmp.FineTune != 0) sb.Append($", fine={wsmp.FineTune}");
+			if (wsmp.LoopCount != 0)
+			{
+				sb.Append($", loops={wsmp.LoopCount}");
+				if (wsmp.HasLoop0)
+				{
+					sb.Append($" loop0:type={wsmp.Loop0.Type}, start={wsmp.Loop0.Start}, len={wsmp.Loop0.Length}");
+				}
+			}
 		}
 		if (regionCount > 1)
 		{
