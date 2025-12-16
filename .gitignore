@@ -25,3 +25,6 @@ Desktop.ini
 /*.zip
 /*.7z
 /*.rar
+
+# Local-only reference documentation (avoid accidental commits)
+/dls2amd2(all)a(pub).pdf

@@ -1,6 +1,6 @@
 ﻿using System;
-using System.Buffers.Binary;
 using System.IO;
+using System.Text;
 
 internal static class Program
 {
@@ -68,8 +68,8 @@ internal static class Program
 				if (!RiffContainer.TryParseList(in chunk, out var insList)) continue;
 				if (insList.TypeId != "ins ") continue;
 
-				string name = TryGetInfoString(insList, "INAM") ?? "(no INAM)";
-				string meta = TryGetInshSummary(insList) ?? "";
+				string name = TryGetInfoStringAscii(insList, "INAM") ?? "(no INAM)";
+				string meta = BuildInstrumentMeta(insList);
 				Console.WriteLine($"{count,4}: {name}{meta}");
 				count++;
 			}
@@ -101,49 +101,76 @@ internal static class Program
 		}
 	}
 
-	private static string? TryGetInfoString(RiffContainer container, FourCC infoId)
+	private static string? TryGetInfoStringAscii(RiffContainer container, FourCC infoId)
 	{
-		// Look for LIST 'INFO'
-		foreach (var chunk in container.GetResyncEnumerator())
+		if (!DlsRiffInfo.TryGetInfoStringAscii(container, infoId, out string value))
 		{
-			if (chunk.Id != Consts.LIST) continue;
-			if (!RiffContainer.TryParseList(in chunk, out var infoList)) continue;
-			if (infoList.TypeId != "INFO") continue;
-
-			foreach (var infoChunk in infoList.GetResyncEnumerator())
-			{
-				if (infoChunk.Id != infoId) continue;
-
-				// RIFF INFO strings are typically NUL-terminated.
-				ReadOnlySpan<byte> data = infoChunk.Data;
-				int nul = data.IndexOf((byte)0);
-				if (nul >= 0) data = data.Slice(0, nul);
-				if (data.Length == 0) return string.Empty;
-
-				return System.Text.Encoding.ASCII.GetString(data);
-			}
+			return null;
 		}
-
-		return null;
+		return value;
 	}
 
-	private static string? TryGetInshSummary(RiffContainer insContainer)
+	private static string BuildInstrumentMeta(RiffContainer insContainer)
 	{
-		foreach (var chunk in insContainer.GetResyncEnumerator())
+		string meta;
+		if (DlsInstrument.TryGetHeader(insContainer, out var header))
 		{
-			// DLS instrument header chunk is typically 'insh'
-			if (chunk.Id != "insh") continue;
-			ReadOnlySpan<byte> data = chunk.Data;
-			if (data.Length < 12) return " | insh(too small)";
-
-			uint u0 = BinaryPrimitives.ReadUInt32LittleEndian(data);
-			uint u1 = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
-			uint u2 = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(8));
-
-			// Common interpretation (DLS1/2): regions, bank, instrument (program)
-			return $" | insh: regions={u0}, bank=0x{u1:X8}, program={u2}";
+			meta = $" | insh: regions={header.RegionCount}, bank=0x{header.Bank:X8}, program={header.Program}";
+		}
+		else
+		{
+			meta = " | (no insh)";
 		}
 
-		return null;
+		if (TryGetFirstRegionSummary(insContainer, out string regionSummary))
+		{
+			meta += regionSummary;
+		}
+
+		return meta;
+	}
+
+	private static bool TryGetFirstRegionSummary(RiffContainer insContainer, out string summary)
+	{
+		summary = string.Empty;
+
+		bool hasFirst = false;
+		DlsRegionHeader rgnh = default;
+		DlsWaveLink wlnk = default;
+		bool hasRgnh = false;
+		bool hasWlnk = false;
+		int regionCount = 0;
+
+		foreach (var region in DlsInstrument.EnumerateRegions(insContainer))
+		{
+			regionCount++;
+			if (hasFirst) continue;
+
+			hasFirst = true;
+			hasRgnh = DlsRegion.TryGetHeader(region, out rgnh);
+			hasWlnk = DlsRegion.TryGetWaveLink(region, out wlnk);
+		}
+
+		if (!hasFirst) return false;
+
+		var sb = new StringBuilder();
+		sb.Append(" | region0:");
+		if (hasRgnh)
+		{
+			sb.Append($" key={rgnh.KeyLow}-{rgnh.KeyHigh}");
+			sb.Append($", vel={rgnh.VelocityLow}-{rgnh.VelocityHigh}");
+		}
+		if (hasWlnk)
+		{
+			sb.Append($" waveIndex={wlnk.TableIndex}");
+			sb.Append($", channel=0x{wlnk.Channel:X8}");
+		}
+		if (regionCount > 1)
+		{
+			sb.Append($" (+{regionCount - 1} more)");
+		}
+
+		summary = sb.ToString();
+		return true;
 	}
 }
