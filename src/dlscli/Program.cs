@@ -1,65 +1,110 @@
 ﻿using System;
 using System.IO;
 using System.Text;
+using Spectre.Console;
+using Spectre.Console.Cli;
 
 internal static class Program
 {
 	public static int Main(string[] args)
 	{
-		if (args.Length is < 1 or > 2)
+		var app = new CommandApp();
+		app.Configure(config =>
 		{
-			PrintUsage();
-			return 2;
+			config.SetApplicationName("dlscli");
+			config.ValidateExamples();
+
+			config.AddCommand<InstrumentsCommand>("instruments")
+				.WithDescription("List instruments in a DLS file.")
+				.WithExample(["instruments", ".\\file.dls"]);
+
+			config.AddCommand<DumpCommand>("dump")
+				.WithDescription("Dump RIFF/LIST tree of a DLS file.")
+				.WithExample(["dump", ".\\file.dls"]);
+		});
+
+		try
+		{
+			// Keep backward compatibility with the old UX:
+			// `dlscli <path>` behaves like `dlscli instruments <path>`.
+			string[] effectiveArgs = args;
+			if (args.Length == 1 && args[0] is not ("instruments" or "dump") && !(args[0].Length > 0 && args[0][0] == '-'))
+			{
+				effectiveArgs = ["instruments", args[0]];
+			}
+			return app.Run(effectiveArgs);
 		}
-
-		string mode = "instruments";
-		string path = args[0];
-		if (args.Length == 2)
+		catch (Exception ex)
 		{
-			mode = args[0];
-			path = args[1];
+			AnsiConsole.MarkupLine($"[red]Error:[/] {Escape(ex.Message)}");
+			return 1;
 		}
+	}
 
-		if (mode is not ("instruments" or "dump"))
+	private static string Escape(string text) => Markup.Escape(text ?? string.Empty);
+
+	private sealed class PathSettings : CommandSettings
+	{
+		[CommandArgument(0, "<path>")]
+		public string Path { get; init; } = string.Empty;
+	}
+
+	private sealed class InstrumentsCommand : Command<PathSettings>
+	{
+		public override int Execute(CommandContext context, PathSettings settings)
 		{
-			PrintUsage();
-			return 2;
+			if (string.IsNullOrWhiteSpace(settings.Path))
+			{
+				AnsiConsole.MarkupLine("[red]Error:[/] Missing <path> argument.");
+				return 2;
+			}
+
+			if (!File.Exists(settings.Path))
+			{
+				AnsiConsole.MarkupLine("[red]Error:[/] File not found.");
+				return 2;
+			}
+
+			byte[] bytes = File.ReadAllBytes(settings.Path);
+			DumpInstrumentList(bytes);
+			return 0;
 		}
+	}
 
-		if (!File.Exists(path))
+	private sealed class DumpCommand : Command<PathSettings>
+	{
+		public override int Execute(CommandContext context, PathSettings settings)
 		{
-			Console.Error.WriteLine("File not found.");
-			return 2;
-		}
+			if (string.IsNullOrWhiteSpace(settings.Path))
+			{
+				AnsiConsole.MarkupLine("[red]Error:[/] Missing <path> argument.");
+				return 2;
+			}
 
-		byte[] bytes = File.ReadAllBytes(path);
+			if (!File.Exists(settings.Path))
+			{
+				AnsiConsole.MarkupLine("[red]Error:[/] File not found.");
+				return 2;
+			}
 
-		if (mode == "dump")
-		{
+			byte[] bytes = File.ReadAllBytes(settings.Path);
 			DumpRiffTree(bytes);
 			return 0;
 		}
-
-		DumpInstrumentList(bytes);
-		return 0;
-	}
-
-	private static void PrintUsage()
-	{
-		Console.Error.WriteLine("Usage:");
-		Console.Error.WriteLine("  dlscli <path-to-dls-file>");
-		Console.Error.WriteLine("  dlscli instruments <path-to-dls-file>");
-		Console.Error.WriteLine("  dlscli dump <path-to-dls-file>");
 	}
 
 	private static void DumpInstrumentList(ReadOnlyMemory<byte> bytes)
 	{
 		var dls = DlsFile.Parse(bytes, resyncOnError: true);
 
+		var table = new Table();
+		table.AddColumn("#");
+		table.AddColumn("Name");
+		table.AddColumn("Details");
+
 		int count = 0;
 		foreach (var list in dls.EnumerateRootLists())
 		{
-			// DLS instrument list is typically LIST 'lins'
 			if (list.TypeId != "lins") continue;
 
 			foreach (var chunk in list.GetResyncEnumerator())
@@ -70,34 +115,57 @@ internal static class Program
 
 				string name = TryGetInfoStringAscii(insList, "INAM") ?? "(no INAM)";
 				string meta = BuildInstrumentMeta(insList);
-				Console.WriteLine($"{count,4}: {name}{meta}");
+
+				table.AddRow(
+					count.ToString(),
+					Escape(name),
+					Escape(meta));
 				count++;
 			}
 		}
 
-		Console.WriteLine($"Total instruments: {count}");
+		AnsiConsole.Write(table);
+		AnsiConsole.MarkupLine($"Total instruments: [green]{count}[/]");
 	}
 
 	private static void DumpRiffTree(ReadOnlyMemory<byte> bytes)
 	{
-		// Also validates RIFF header and ensures we can walk the LIST hierarchy.
 		var riff = RiffContainer.ParseRiff(bytes.Span);
-		DumpContainer(riff, $"{riff.ContainerId}({riff.TypeId})", depth: 0);
+		var rootLabel = $"{riff.ContainerId}({riff.TypeId})";
+		var tree = new Tree(Escape(rootLabel));
+		PopulateTree(tree, riff, rootLabel);
+		AnsiConsole.Write(tree);
 	}
 
-	private static void DumpContainer(RiffContainer container, string path, int depth)
+	private static void PopulateTree(Tree tree, RiffContainer container, string path)
 	{
 		foreach (var chunk in container.GetResyncEnumerator())
 		{
-			string indent = new string(' ', depth * 2);
 			if (chunk.Id == Consts.LIST && RiffContainer.TryParseList(in chunk, out var list))
 			{
-				Console.WriteLine($"{indent}{path}/LIST({list.TypeId})");
-				DumpContainer(list, $"{path}/LIST({list.TypeId})", depth + 1);
+				string label = $"{path}/LIST({list.TypeId})";
+				var child = tree.AddNode(Escape(label));
+				PopulateTree(child, list, label);
 				continue;
 			}
 
-			Console.WriteLine($"{indent}{path}/{chunk.Id} ({chunk.Data.Length} bytes)");
+			tree.AddNode(Escape($"{path}/{chunk.Id} ({chunk.Data.Length} bytes)"));
+		}
+	}
+
+	private static void PopulateTree(TreeNode node, RiffContainer container, string path)
+	{
+		foreach (var chunk in container.GetResyncEnumerator())
+		{
+			if (chunk.Id == Consts.LIST && RiffContainer.TryParseList(in chunk, out var list))
+			{
+				string label = $"{path}/LIST({list.TypeId})";
+				var child = node.AddNode(Escape(label));
+				PopulateTree(child, list, label);
+				continue;
+			}
+
+			node.AddNode(Escape($"{path}/{chunk.Id} ({chunk.Data.Length} bytes)"));
 		}
 	}
 
@@ -115,11 +183,11 @@ internal static class Program
 		string meta;
 		if (DlsInstrument.TryGetHeader(insContainer, out var header))
 		{
-			meta = $" | insh: regions={header.RegionCount}, bank=0x{header.Bank:X8}, program={header.Program}";
+			meta = $"insh: regions={header.RegionCount}, bank=0x{header.Bank:X8}, program={header.Program}";
 		}
 		else
 		{
-			meta = " | (no insh)";
+			meta = "(no insh)";
 		}
 
 		if (TryGetFirstRegionSummary(insContainer, out string regionSummary))
