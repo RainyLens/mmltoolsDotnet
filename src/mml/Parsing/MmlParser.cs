@@ -85,8 +85,8 @@ public static class MmlParser
 					break;
 				}
 
-				if (c is '>') { _state = _state with { Octave = _state.Octave + 1 }; continue; }
-				if (c is '<') { _state = _state with { Octave = _state.Octave - 1 }; continue; }
+				if (c is '>') { _state = _state with { Octave = ClampOctave(_state.Octave + 1) }; continue; }
+				if (c is '<') { _state = _state with { Octave = ClampOctave(_state.Octave - 1) }; continue; }
 
 				char up = char.ToUpperInvariant(c);
 				switch (up)
@@ -146,7 +146,15 @@ public static class MmlParser
 			{
 				ThrowHelper.ThrowInvalidDataException("O 뒤에 숫자가 필요합니다");
 			}
-			_state = _state with { Octave = unchecked((int)octave) };
+			_state = _state with { Octave = ClampOctave(unchecked((int)octave)) };
+		}
+
+		private static int ClampOctave(int octave)
+		{
+			// MIDI note range is 0..127. Under this parser's mapping (O4 C == 60),
+			// octaves outside a reasonable range are never representable anyway.
+			// Clamp to avoid negative octave via repeated '<' in some MML/3MLE inputs.
+			return Math.Clamp(octave, 0, 9);
 		}
 
 		private void ParseDefaultLength()

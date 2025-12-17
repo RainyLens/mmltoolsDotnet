@@ -8,6 +8,8 @@ public sealed class TimedMmlSequencer
 	private readonly DlsSoundBank _bank;
 	private readonly TimedMmlSequence _sequence;
 	private readonly byte _program;
+	private readonly byte[] _programByChannel = new byte[16];
+	private readonly bool _useProgramByChannel;
 
 	private readonly float[] _channelVolume = new float[16];
 	private readonly Dictionary<int, int> _activeVoiceByChannelNote = new();
@@ -25,6 +27,32 @@ public sealed class TimedMmlSequencer
 		_bank = bank;
 		_sequence = sequence;
 		_program = program;
+		_useProgramByChannel = false;
+
+		Reset();
+	}
+
+	public TimedMmlSequencer(SynthMixer mixer, DlsSoundBank bank, TimedMmlSequence sequence, ReadOnlySpan<byte> programByChannel, byte defaultProgram = 0)
+	{
+		ArgumentNullException.ThrowIfNull(mixer);
+		ArgumentNullException.ThrowIfNull(bank);
+		ArgumentNullException.ThrowIfNull(sequence);
+
+		_mixer = mixer;
+		_bank = bank;
+		_sequence = sequence;
+		_program = defaultProgram;
+		_useProgramByChannel = true;
+
+		for (int i = 0; i < _programByChannel.Length; i++)
+		{
+			_programByChannel[i] = defaultProgram;
+		}
+		int n = Math.Min(programByChannel.Length, _programByChannel.Length);
+		for (int i = 0; i < n; i++)
+		{
+			_programByChannel[i] = programByChannel[i];
+		}
 
 		Reset();
 	}
@@ -148,7 +176,8 @@ public sealed class TimedMmlSequencer
 			_activeVoiceByChannelNote.Remove(key);
 		}
 
-		if (!_bank.TryGetSample(_program, note, out DlsSoundBank.SampleSpec spec))
+		byte program = _useProgramByChannel ? _programByChannel[channel & 0x0F] : _program;
+		if (!_bank.TryGetSample(program, note, out DlsSoundBank.SampleSpec spec))
 		{
 			return;
 		}

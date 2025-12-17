@@ -105,6 +105,72 @@ public sealed class DlsSoundBank
 		return list;
 	}
 
+	/// <summary>
+	/// Tries to resolve an instrument program from a user-facing name (e.g. a zip part name like "piano1").
+	/// Matching is case-insensitive and uses a simple normalization (letters/digits only) with scoring.
+	/// </summary>
+	public bool TryResolveProgramByName(string? query, out InstrumentInfo match)
+	{
+		match = default;
+		if (string.IsNullOrWhiteSpace(query)) return false;
+		if (_instruments.Count == 0) return false;
+
+		string q = NormalizeName(StripTrailingDigits(query!));
+		if (q.Length == 0) return false;
+
+		int bestScore = 0;
+		Instrument? best = null;
+		for (int i = 0; i < _instruments.Count; i++)
+		{
+			Instrument ins = _instruments[i];
+			if (string.IsNullOrWhiteSpace(ins.Name)) continue;
+			string n = NormalizeName(ins.Name!);
+			if (n.Length == 0) continue;
+
+			int score = 0;
+			if (n.Equals(q, StringComparison.Ordinal)) score = 300;
+			else if (n.StartsWith(q, StringComparison.Ordinal)) score = 200;
+			else if (n.Contains(q, StringComparison.Ordinal)) score = 100;
+
+			if (score == 0) continue;
+
+			// Prefer fewer regions only as a very weak tie-breaker? (not reliable)
+			// Keep it deterministic: score first, then program.
+			if (best is null || score > bestScore || (score == bestScore && ins.Program < best.Program))
+			{
+				bestScore = score;
+				best = ins;
+			}
+		}
+
+		if (best is null) return false;
+		match = new InstrumentInfo((byte)Math.Clamp((int)best.Program, 0, 127), best.Regions.Count, best.Name);
+		return true;
+	}
+
+	private static string StripTrailingDigits(string s)
+	{
+		int end = s.Length;
+		while (end > 0 && char.IsDigit(s[end - 1])) end--;
+		return end == s.Length ? s : s.Substring(0, end);
+	}
+
+	private static string NormalizeName(string s)
+	{
+		// Keep letters/digits only, lower-cased.
+		Span<char> tmp = s.Length <= 256 ? stackalloc char[s.Length] : new char[s.Length];
+		int w = 0;
+		for (int i = 0; i < s.Length; i++)
+		{
+			char c = s[i];
+			if (char.IsLetterOrDigit(c))
+			{
+				tmp[w++] = char.ToLowerInvariant(c);
+			}
+		}
+		return new string(tmp.Slice(0, w));
+	}
+
 	private bool TryGetWave(uint waveIndex, out CachedPcmFloatWave wave)
 	{
 		if (_waveCache.TryGetValue(waveIndex, out wave!)) return true;

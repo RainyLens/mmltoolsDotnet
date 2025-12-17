@@ -30,5 +30,8 @@ Desktop.ini
 /*.wav
 /song*.txt
 
+# Local render output folder
+/out/
+
 # Local-only reference documentation (avoid accidental commits)
 /dls2amd2(all)a(pub).pdf

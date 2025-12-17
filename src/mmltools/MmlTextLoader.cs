@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using mml;
 
 internal static class MmlTextLoader
 {
@@ -17,6 +18,13 @@ internal static class MmlTextLoader
 			text = mmlOrPath;
 		}
 
+		// Strict 3-channel single-block format: MML@ch1,ch2,ch3;
+		// Allow users to pass this directly without pre-converting.
+		if (TryConvertStrictThreeChannel(text, out string combined))
+		{
+			return combined;
+		}
+
 		if (text.Contains("[Channel", StringComparison.OrdinalIgnoreCase))
 		{
 			return Convert3MleToCombinedMml(text);
@@ -28,11 +36,29 @@ internal static class MmlTextLoader
 	{
 		if (!File.Exists(path)) throw new FileNotFoundException("Input file not found.", path);
 		string text = File.ReadAllText(path);
+
+		// Strict 3-channel single-block format: MML@ch1,ch2,ch3;
+		if (TryConvertStrictThreeChannel(text, out string combined))
+		{
+			return combined;
+		}
+
 		if (text.Contains("[Channel", StringComparison.OrdinalIgnoreCase))
 		{
 			return Convert3MleToCombinedMml(text);
 		}
 		return text;
+	}
+
+	private static bool TryConvertStrictThreeChannel(string text, out string combined)
+	{
+		combined = string.Empty;
+		if (text is null) return false;
+		// Allow metadata before the first MML@.
+		if (text.IndexOf("MML@", StringComparison.OrdinalIgnoreCase) < 0) return false;
+		if (!MmlThreeChannelParser.TryParseStrict(text, out MmlThreeChannel mml, out _)) return false;
+		combined = string.Concat(mml.Channel1, ",", mml.Channel2, ",", mml.Channel3, ";");
+		return true;
 	}
 
 	private static string Convert3MleToCombinedMml(string text)
