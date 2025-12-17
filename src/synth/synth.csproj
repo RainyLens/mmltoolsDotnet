@@ -8,6 +8,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\dls\dls.csproj" />
+    <ProjectReference Include="..\riff\riff.csproj" />
+    <ProjectReference Include="..\mml\mml.csproj" />
   </ItemGroup>
 
 </Project>

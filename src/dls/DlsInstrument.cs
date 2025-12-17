@@ -17,6 +17,24 @@ public static class DlsInstrument
 	public static bool TryGetName(RiffContainer insContainer, out string name)
 		=> DlsRiffInfo.TryGetInfoStringAscii(insContainer, "INAM", out name);
 
+	public static bool TryGetEg1ReleaseTimeCents(RiffContainer insContainer, out int timecents)
+	{
+		timecents = 0;
+		foreach (var chunk in insContainer.GetResyncEnumerator())
+		{
+			if (chunk.Id != Consts.LIST) continue;
+			if (!RiffContainer.TryParseList(in chunk, out var list)) continue;
+			if (list.TypeId != "lart") continue;
+
+			foreach (var c in list.GetResyncEnumerator())
+			{
+				if (c.Id != "art1") continue;
+				return DlsArticulation.TryGetEg1ReleaseTimeCents(c.Data, out timecents);
+			}
+		}
+		return false;
+	}
+
 	public static RegionEnumerator EnumerateRegions(RiffContainer insContainer) => new(insContainer);
 
 	public ref struct RegionEnumerator

@@ -3,6 +3,8 @@ using System;
 public sealed class SynthMixer
 {
 	private readonly SynthVoice[] _voices;
+	private readonly int _defaultAttackFrames;
+	private readonly int _defaultReleaseFrames;
 
 	public int OutputSampleRate { get; }
 	public int MaxVoices => _voices.Length;
@@ -12,11 +14,23 @@ public sealed class SynthMixer
 		if (outputSampleRate <= 0) ThrowHelper.ThrowArgumentOutOfRangeException(nameof(outputSampleRate));
 		if (maxVoices <= 0) ThrowHelper.ThrowArgumentOutOfRangeException(nameof(maxVoices));
 		OutputSampleRate = outputSampleRate;
+
+		// Default envelope to reduce clicks while keeping sustain as long as possible.
+		// Attack: very short; Release: short but noticeable to avoid hard cuts.
+		_defaultAttackFrames = Math.Max(1, (int)Math.Round(OutputSampleRate * 0.002));  // ~2ms
+		_defaultReleaseFrames = Math.Max(1, (int)Math.Round(OutputSampleRate * 0.015)); // ~15ms
+
 		_voices = new SynthVoice[maxVoices];
 		for (int i = 0; i < _voices.Length; i++) _voices[i].Reset();
 	}
 
-	public int StartVoice(CachedPcmFloatWave wave, float gainLeft = 1, float gainRight = 1, double pitchRatio = 1.0)
+	public int StartVoice(
+		CachedPcmFloatWave wave,
+		float gainLeft = 1,
+		float gainRight = 1,
+		double pitchRatio = 1.0,
+		int? attackFrames = null,
+		int? releaseFrames = null)
 	{
 		for (int i = 0; i < _voices.Length; i++)
 		{
@@ -28,6 +42,13 @@ public sealed class SynthMixer
 			v.Position = 0;
 			v.GainLeft = gainLeft;
 			v.GainRight = gainRight;
+			v.AttackFrames = attackFrames ?? _defaultAttackFrames;
+			v.ReleaseFrames = releaseFrames ?? _defaultReleaseFrames;
+			v.AttackFrame = 0;
+			v.ReleaseFrame = 0;
+			v.Releasing = false;
+			v.EnvGain = 0.0f;
+			v.ReleaseStartGain = 0.0f;
 			v.LoopEnabled = false;
 			v.LoopStartFrame = 0;
 			v.LoopEndFrame = wave.FrameCount;
@@ -52,6 +73,30 @@ public sealed class SynthMixer
 		_voices[voiceId].Reset();
 	}
 
+	public void ReleaseVoice(int voiceId)
+	{
+		if ((uint)voiceId >= (uint)_voices.Length) return;
+		ref SynthVoice v = ref _voices[voiceId];
+		if (!v.Active) return;
+		v.BeginRelease();
+	}
+
+	public void SetVoiceLoop(int voiceId, bool enabled, int loopStartFrame, int loopEndFrame)
+	{
+		if ((uint)voiceId >= (uint)_voices.Length) return;
+		ref SynthVoice v = ref _voices[voiceId];
+		if (!v.Active || v.Wave is null) return;
+
+		int frameCount = v.Wave.FrameCount;
+		if ((uint)loopStartFrame >= (uint)frameCount) enabled = false;
+		if ((uint)loopEndFrame > (uint)frameCount) loopEndFrame = frameCount;
+		if (loopEndFrame <= loopStartFrame) enabled = false;
+
+		v.LoopEnabled = enabled;
+		v.LoopStartFrame = loopStartFrame;
+		v.LoopEndFrame = loopEndFrame;
+	}
+
 	public void MixStereoInterleaved(Span<float> output, int frames)
 	{
 		if ((uint)frames > (uint)(output.Length / 2))
@@ -60,6 +105,16 @@ public sealed class SynthMixer
 		}
 
 		output.Slice(0, frames * 2).Clear();
+		MixStereoInterleavedAdd(output, frames);
+	}
+
+	public void MixStereoInterleavedAdd(Span<float> output, int frames)
+	{
+		if ((uint)frames > (uint)(output.Length / 2))
+		{
+			ThrowHelper.ThrowArgumentOutOfRangeException(nameof(frames));
+		}
+
 		for (int i = 0; i < _voices.Length; i++)
 		{
 			ref SynthVoice v = ref _voices[i];

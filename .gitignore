@@ -26,5 +26,9 @@ Desktop.ini
 /*.7z
 /*.rar
 
+# Local-only render outputs / scratch inputs
+/*.wav
+/song*.txt
+
 # Local-only reference documentation (avoid accidental commits)
 /dls2amd2(all)a(pub).pdf
