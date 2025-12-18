@@ -33,5 +33,12 @@ Desktop.ini
 # Local render output folder
 /out/
 
+# Local-only sample scores (edge-case MML/3MLE/zip) for manual testing
+/samples/**
+!/samples/README.md
+
+# BenchmarkDotNet output
+BenchmarkDotNet.Artifacts/
+
 # Local-only reference documentation (avoid accidental commits)
 /dls2amd2(all)a(pub).pdf

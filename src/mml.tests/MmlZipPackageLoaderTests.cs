@@ -63,6 +63,45 @@ public sealed class MmlZipPackageLoaderTests
 	}
 
 	[Fact]
+	public void LoadFromZipStream_accepts_realistic_3mle_with_settings_and_extension_block()
+	{
+		// Real-world 3MLE files often include a [Settings] section and a trailing [3MLE EXTENSION] block.
+		// The loader should:
+		// - ignore settings/metadata before channels
+		// - concatenate channel lines
+		// - stop reading at [3MLE EXTENSION]
+		const string text = "[Settings]\nEncoding=ks_c_5601-1987\nTitle=THIS_HAS_A_T\n\n[Channel1]\n"
+			+ "t90 o4 cdef\n"
+			+ "ga>b<\n"
+			+ "[Channel2]\n"
+			+ "v15l8<c-f+bf+\n"
+			+ "[Channel3]\n"
+			+ "r1\n"
+			+ "\n[3MLE EXTENSION]\n"
+			+ "/* DO NOT EDIT!! */\n"
+			+ "c=123\n";
+
+		using var ms = new MemoryStream();
+		using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+		{
+			WriteEntry(zip, "piano1.txt", text);
+		}
+
+		ms.Position = 0;
+		var result = MmlZipPackageLoader.LoadFromZipStream(ms, sourceNameForErrors: "mem.zip");
+		Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+		var p = Assert.Single(result.Parts);
+		Assert.Equal("piano1", p.Name);
+
+		Assert.Contains("t90", p.Mml.Channel1, StringComparison.OrdinalIgnoreCase);
+		Assert.Contains("cdef", p.Mml.Channel1, StringComparison.OrdinalIgnoreCase);
+		Assert.Contains("ga>b<", p.Mml.Channel1, StringComparison.OrdinalIgnoreCase);
+		Assert.DoesNotContain("DO NOT EDIT", p.Mml.Channel1, StringComparison.OrdinalIgnoreCase);
+		Assert.Contains("v15", p.Mml.Channel2, StringComparison.OrdinalIgnoreCase);
+		Assert.Contains("r1", p.Mml.Channel3, StringComparison.OrdinalIgnoreCase);
+	}
+
+	[Fact]
 	public void LoadFromZipStream_allows_mml_entries_without_MML_at()
 	{
 		using var ms = new MemoryStream();

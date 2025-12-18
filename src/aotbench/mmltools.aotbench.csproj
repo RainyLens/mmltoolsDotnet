@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\dls\dls.csproj" />
+    <ProjectReference Include="..\mml\mml.csproj" />
+    <ProjectReference Include="..\synth\synth.csproj" />
+    <ProjectReference Include="..\riff\riff.csproj" />
+  </ItemGroup>
+
+  <!-- Keep the DLS sample next to the produced executable for easy runs/publish -->
+  <ItemGroup>
+    <Content Include="..\..\MSXspirit01.dls" Link="MSXspirit01.dls" Condition="Exists('..\..\MSXspirit01.dls')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+</Project>
