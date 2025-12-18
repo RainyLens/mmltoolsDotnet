@@ -81,6 +81,33 @@ public sealed class TimedMmlSequencer
 
 		Span<float> dst = output.Slice(0, frames * 2);
 		dst.Clear();
+		RenderStereoInterleavedAdd(dst, frames);
+	}
+
+	public void RenderStereoInterleaved(Span<float> output, int frames, ref MixStats stats)
+	{
+		if ((uint)frames > (uint)(output.Length / 2))
+		{
+			ThrowHelper.ThrowArgumentOutOfRangeException(nameof(frames));
+		}
+
+		Span<float> dst = output.Slice(0, frames * 2);
+		dst.Clear();
+		RenderStereoInterleavedAdd(dst, frames, ref stats);
+	}
+
+	/// <summary>
+	/// Renders into <paramref name="output"/> by adding (mixing) samples to the existing contents.
+	/// The caller is responsible for clearing the buffer if needed.
+	/// </summary>
+	public void RenderStereoInterleavedAdd(Span<float> output, int frames)
+	{
+		if ((uint)frames > (uint)(output.Length / 2))
+		{
+			ThrowHelper.ThrowArgumentOutOfRangeException(nameof(frames));
+		}
+
+		Span<float> dst = output.Slice(0, frames * 2);
 
 		int remainingFrames = frames;
 		int dstFrameOffset = 0;
@@ -106,6 +133,46 @@ public sealed class TimedMmlSequencer
 			}
 
 			_mixer.MixStereoInterleavedAdd(dst.Slice(dstFrameOffset * 2), segmentFrames);
+
+			dstFrameOffset += segmentFrames;
+			remainingFrames -= segmentFrames;
+			_currentFrame += segmentFrames;
+		}
+	}
+
+	public void RenderStereoInterleavedAdd(Span<float> output, int frames, ref MixStats stats)
+	{
+		if ((uint)frames > (uint)(output.Length / 2))
+		{
+			ThrowHelper.ThrowArgumentOutOfRangeException(nameof(frames));
+		}
+
+		Span<float> dst = output.Slice(0, frames * 2);
+
+		int remainingFrames = frames;
+		int dstFrameOffset = 0;
+
+		while (remainingFrames > 0)
+		{
+			ProcessDueEvents();
+
+			long nextEventFrame = GetNextEventFrame();
+			long framesUntilNext = nextEventFrame == long.MaxValue ? long.MaxValue : nextEventFrame - _currentFrame;
+			if (framesUntilNext < 0) framesUntilNext = 0;
+
+			int segmentFrames = framesUntilNext >= int.MaxValue
+				? remainingFrames
+				: Math.Min(remainingFrames, (int)framesUntilNext);
+
+			if (segmentFrames == 0)
+			{
+				// There is at least one event exactly at the current frame.
+				// Loop back to ProcessDueEvents() to consume it.
+				if (nextEventFrame != long.MaxValue) continue;
+				segmentFrames = remainingFrames;
+			}
+
+			_mixer.MixStereoInterleavedAdd(dst.Slice(dstFrameOffset * 2), segmentFrames, ref stats);
 
 			dstFrameOffset += segmentFrames;
 			remainingFrames -= segmentFrames;

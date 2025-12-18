@@ -9,6 +9,16 @@ public sealed class SynthMixer
 	public int OutputSampleRate { get; }
 	public int MaxVoices => _voices.Length;
 
+	public int CountActiveVoices()
+	{
+		int n = 0;
+		for (int i = 0; i < _voices.Length; i++)
+		{
+			if (_voices[i].Active) n++;
+		}
+		return n;
+	}
+
 	public SynthMixer(int outputSampleRate, int maxVoices)
 	{
 		if (outputSampleRate <= 0) ThrowHelper.ThrowArgumentOutOfRangeException(nameof(outputSampleRate));
@@ -108,6 +118,17 @@ public sealed class SynthMixer
 		MixStereoInterleavedAdd(output, frames);
 	}
 
+	public void MixStereoInterleaved(Span<float> output, int frames, ref MixStats stats)
+	{
+		if ((uint)frames > (uint)(output.Length / 2))
+		{
+			ThrowHelper.ThrowArgumentOutOfRangeException(nameof(frames));
+		}
+
+		output.Slice(0, frames * 2).Clear();
+		MixStereoInterleavedAdd(output, frames, ref stats);
+	}
+
 	public void MixStereoInterleavedAdd(Span<float> output, int frames)
 	{
 		if ((uint)frames > (uint)(output.Length / 2))
@@ -122,4 +143,46 @@ public sealed class SynthMixer
 			v.MixIntoStereoInterleaved(output, frames);
 		}
 	}
+
+	public void MixStereoInterleavedAdd(Span<float> output, int frames, ref MixStats stats)
+	{
+		if ((uint)frames > (uint)(output.Length / 2))
+		{
+			ThrowHelper.ThrowArgumentOutOfRangeException(nameof(frames));
+		}
+
+		int activeVoices = 0;
+		for (int i = 0; i < _voices.Length; i++)
+		{
+			ref SynthVoice v = ref _voices[i];
+			if (!v.Active) continue;
+			activeVoices++;
+			v.MixIntoStereoInterleaved(output, frames);
+		}
+
+		stats.AddBlock(frames, activeVoices);
+	}
+}
+
+/// <summary>
+/// Lightweight, allocation-free counters for "how much work" was done in the audio engine.
+/// Intended for diagnostics / benchmarking, not for real-time critical code paths.
+/// </summary>
+public struct MixStats
+{
+	public long FramesMixed;
+	public int MixBlocks;
+	public long SumActiveVoices;
+	public int MaxActiveVoices;
+
+	public void AddBlock(int frames, int activeVoices)
+	{
+		FramesMixed += frames;
+		MixBlocks++;
+		SumActiveVoices += activeVoices;
+		if (activeVoices > MaxActiveVoices) MaxActiveVoices = activeVoices;
+	}
+
+	public readonly double AvgActiveVoices
+		=> MixBlocks == 0 ? 0.0 : SumActiveVoices / (double)MixBlocks;
 }
