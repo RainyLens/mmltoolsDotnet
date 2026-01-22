@@ -107,6 +107,36 @@ public sealed class ParseTests
 
         Assert.Equal(new byte[] { 72, 72 }, pitches);
     }
+
+    [Fact]
+    public void Parse_bracket_loop_repeats_notes()
+    {
+        MmlSong song = MmlParser.Parse("o4 [c]4;");
+        MmlTrack track = Assert.Single(song.Tracks);
+        byte[] pitches = track.Events.OfType<MmlNoteEvent>().Select(n => n.Pitch).ToArray();
+        Assert.Equal(new byte[] { 60, 60, 60, 60 }, pitches);
+    }
+
+    [Fact]
+    public void Parse_bracket_loop_accumulates_octave_shifts()
+    {
+        // Re-parsing loop body is required so that stateful relative octave changes accumulate.
+        // o4 [>c]3 c; => C5, C6, C7 then final C7
+        MmlSong song = MmlParser.Parse("o4 [>c]3 c;");
+        MmlTrack track = Assert.Single(song.Tracks);
+        byte[] pitches = track.Events.OfType<MmlNoteEvent>().Select(n => n.Pitch).ToArray();
+        Assert.Equal(new byte[] { 72, 84, 96, 108 }, pitches);
+    }
+
+    [Fact]
+    public void Parse_nested_bracket_loops()
+    {
+        // [c[d]2]2 => c d d c d d
+        MmlSong song = MmlParser.Parse("o4 [c[d]2]2;");
+        MmlTrack track = Assert.Single(song.Tracks);
+        byte[] pitches = track.Events.OfType<MmlNoteEvent>().Select(n => n.Pitch).ToArray();
+        Assert.Equal(new byte[] { 60, 62, 62, 60, 62, 62 }, pitches);
+    }
 }
 
 public sealed class TimedSequenceTests

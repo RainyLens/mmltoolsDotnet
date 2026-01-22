@@ -13,6 +13,9 @@ public static class MmlParser
 
 	private ref struct Parser
 	{
+		private const uint DefaultLoopRepeatCount = 2;
+		private const uint MaxLoopRepeatCount = 1024;
+
 		// NOTE-NUMBER COMPAT (2025-12-17):
 		// Some MML environments interpret Nxx differently from raw MIDI note numbers.
 		// User requested: N60 should equal C5 (i.e. the same as O5 C, which is MIDI 72
@@ -59,30 +62,32 @@ public static class MmlParser
 
 		internal MmlSong ParseSong()
 		{
+			ParseStream(allowTrackSeparator: true, allowTerminator: true);
+			CancelPendingTie();
+			_tracks.Add(_current);
+			return new MmlSong { Tracks = _tracks.ConvertAll(e => new MmlTrack { Events = e }) };
+		}
+
+		private void ParseStream(bool allowTrackSeparator, bool allowTerminator)
+		{
 			while (_reader.TryReadNonWhitespace(out char c))
 			{
-				if (c is ',')
+				if (allowTrackSeparator && c is ',')
 				{
-					CancelPendingTie();
-					_tracks.Add(_current);
-					_current = new List<MmlEvent>();
-					_trackIndex++;
-
-					// ',' starts a new track/channel.
-					// Important: treat each track as an independent MML stream.
-					// This makes parsing "A, B, C" equivalent to parsing A/B/C separately.
-					_state = MmlParserState.Default;
-					_tiePending = false;
-					_tiePitch = 0;
-					_tieEventIndex = -1;
-					EmitImplicitInitialTempoVolumeForTrack();
+					HandleTrackSeparator();
 					continue;
 				}
 
-				if (c is ';')
+				if (allowTerminator && c is ';')
 				{
 					CancelPendingTie();
-					break;
+					return;
+				}
+
+				if (c is '[')
+				{
+					ParseLoop();
+					continue;
 				}
 
 				if (c is '>') { _state = _state with { Octave = ClampOctave(_state.Octave + 1) }; continue; }
@@ -118,10 +123,54 @@ public static class MmlParser
 						break;
 				}
 			}
+		}
 
+		private void HandleTrackSeparator()
+		{
 			CancelPendingTie();
 			_tracks.Add(_current);
-			return new MmlSong { Tracks = _tracks.ConvertAll(e => new MmlTrack { Events = e }) };
+			_current = new List<MmlEvent>();
+			_trackIndex++;
+
+			// ',' starts a new track/channel.
+			// Important: treat each track as an independent MML stream.
+			// This makes parsing "A, B, C" equivalent to parsing A/B/C separately.
+			_state = MmlParserState.Default;
+			_tiePending = false;
+			_tiePitch = 0;
+			_tieEventIndex = -1;
+			EmitImplicitInitialTempoVolumeForTrack();
+		}
+
+		private void ParseLoop()
+		{
+			// Parse a bracket loop: [ ... ]n
+			// Implement by re-parsing the loop body for each repeat so that
+			// stateful commands like '>'/'<' (octave shifts) accumulate properly.
+			if (!_reader.TryReadBracketedSection(out ReadOnlySpan<char> body))
+			{
+				ThrowHelper.ThrowInvalidDataException("루프 '[]'가 닫히지 않았습니다");
+			}
+
+			uint repeat = DefaultLoopRepeatCount;
+			if (_reader.TryReadUInt32SkippingWhitespace(out uint n))
+			{
+				repeat = n;
+			}
+
+			if (repeat == 0) return;
+			if (repeat > MaxLoopRepeatCount)
+			{
+				ThrowHelper.ThrowInvalidDataException($"루프 반복 횟수가 너무 큽니다: {repeat} (max {MaxLoopRepeatCount})");
+			}
+
+			SpanReader saved = _reader;
+			for (uint i = 0; i < repeat; i++)
+			{
+				_reader = new SpanReader(body);
+				ParseStream(allowTrackSeparator: false, allowTerminator: false);
+			}
+			_reader = saved;
 		}
 
 		private void ParseTempo()
@@ -452,6 +501,35 @@ public static class MmlParser
 				Index++;
 			}
 			return Index != start;
+		}
+
+		public bool TryReadBracketedSection(out ReadOnlySpan<char> body)
+		{
+			// Assumes the opening '[' has already been consumed.
+			int start = Index;
+			int depth = 1;
+			while ((uint)Index < (uint)_input.Length)
+			{
+				char c = _input[Index++];
+				if (c == '[')
+				{
+					depth++;
+					continue;
+				}
+				if (c == ']')
+				{
+					depth--;
+					if (depth == 0)
+					{
+						int endExclusive = Index - 1;
+						body = _input.Slice(start, endExclusive - start);
+						return true;
+					}
+				}
+			}
+
+			body = default;
+			return false;
 		}
 	}
 }
